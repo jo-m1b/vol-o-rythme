@@ -1,12 +1,23 @@
 /* Palette "écran phosphore vert" + police monospace pour tout le HUD */
+/* Teinte et technique reprises de https://ittysockets.com/status (vert rgb(30 255 30),
+   variantes en alpha plutôt qu'en couleurs pré-mélangées, comme leur --hue) */
 :root{
   --fond:#020a04;
   --face-écran:#03150a;
-  --phosphore:#39ff6a;
-  --phosphore-sombre:#0e5c2a;
-  --phosphore-faible:#0a3a1c;
+  --vert: 30 255 30;
+  /* valeurs littérales (pas de var() imbriqué) : app.js lit --phosphore et
+     --phosphore-sombre via getComputedStyle pour colorer le canvas, et les
+     navigateurs ne développent pas les var() imbriqués dans une valeur de
+     propriété custom qu'on relit directement en JS */
+  --phosphore: rgb(30 255 30);
+  --phosphore-sombre: rgb(30 255 30 / .6);
+  --phosphore-faible: rgb(30 255 30 / .35);
   --ambre:#ffb000;
   --police-hud: "Courier New", ui-monospace, monospace;
+  --panneau-fond: rgba(1,20,10,0.55); /* fond semi-transparent des panneaux flottants */
+  --grille-crt: 2px; /* pas de la grille phosphore */
+  --grille-v: 0.1; /* opacité des lignes verticales de la grille */
+  --grille-h: 0.7; /* opacité des lignes horizontales (scanlines) */
 }
 
 *{box-sizing:border-box;}
@@ -19,30 +30,95 @@ html,body{
   overflow:hidden; /* pas de défilement, l'appli tient dans la fenêtre */
 }
 
-#application{
-  display:flex; flex-direction:column;
-  height:100%;
+/* --- Le tube cathodique couvre toute l'application --- */
+#cadreÉcran{
+  position:relative;
+  height:100%; width:100%;
+  display:flex; align-items:center; justify-content:center;
+  overflow:hidden; /* rogne le canvas et l'overlay sur les bords de la fenêtre */
+  box-shadow:
+    inset 0 0 160px 60px rgba(0,0,0,0.85), /* vignette : bords assombris, effet de verre bombé */
+    inset 0 0 40px 10px rgba(0,0,0,0.6);
+}
+canvas{
+  image-rendering:crisp-edges; display:block;
+  /* léger flou + aberration chromatique RVB (filtre SVG défini dans index.html) */
+  filter: blur(.35px) url(#séparationRVB);
 }
 
-/* --- Barre de contrôle (lat/lon station, portée, source JSON, volume...) --- */
+/* calque superposé sur tout l'écran : grille phosphore (verticale + scanlines) + scintillement */
+#effetCRT{
+  position:absolute; inset:0;
+  pointer-events:none;
+  z-index:1; /* au-dessus du canvas, en dessous des panneaux flottants */
+  background:
+    repeating-linear-gradient(
+      to right,
+      rgba(0,0,0,var(--grille-v)) 0px, rgba(0,0,0,var(--grille-v)) calc(var(--grille-crt) - 1px),
+      transparent calc(var(--grille-crt) - 1px), transparent var(--grille-crt)
+    ),
+    repeating-linear-gradient(
+      to bottom,
+      rgba(0,0,0,var(--grille-h)) 0px, rgba(0,0,0,var(--grille-h)) calc(var(--grille-crt) - 1px),
+      transparent calc(var(--grille-crt) - 1px), transparent var(--grille-crt)
+    );
+  animation:scintillement 8s step-end infinite;
+}
+@keyframes scintillement{
+  0%, 92% { opacity:1; }
+  93% { opacity:.92; }
+  94%, 96% { opacity:1; }
+  97% { opacity:.96; }
+  98%, 100% { opacity:1; }
+}
+
+/* faisceau de balayage animé : simule le rafraîchissement ligne par ligne d'un vrai tube */
+#faisceauCRT{
+  position:absolute; inset:0;
+  pointer-events:none;
+  z-index:1;
+  backdrop-filter:brightness(1.08);
+  -webkit-backdrop-filter:brightness(1.08);
+  mask-image:
+    linear-gradient(to bottom, transparent 45%, rgba(0,0,0,0.3) 49%, rgba(0,0,0,0.3) 51%, transparent 55%),
+    linear-gradient(to bottom, transparent, rgba(0,0,0,0.2) 35%, rgba(0,0,0,0.2) 65%, transparent);
+  mask-size:100% 6%, 100% 40%;
+  mask-repeat:no-repeat;
+  mask-composite:add;
+  -webkit-mask-image:
+    linear-gradient(to bottom, transparent 45%, rgba(0,0,0,0.3) 49%, rgba(0,0,0,0.3) 51%, transparent 55%),
+    linear-gradient(to bottom, transparent, rgba(0,0,0,0.2) 35%, rgba(0,0,0,0.2) 65%, transparent);
+  -webkit-mask-size:100% 6%, 100% 40%;
+  -webkit-mask-repeat:no-repeat;
+  -webkit-mask-composite:source-over;
+  animation:faisceauCRT 17ms linear infinite;
+}
+@keyframes faisceauCRT{
+  0% { mask-position:0 -6%, 0 -40%; -webkit-mask-position:0 -6%, 0 -40%; }
+  100% { mask-position:0 106%, 0 140%; -webkit-mask-position:0 106%, 0 140%; }
+}
+
+/* --- Barre de contrôle : flotte en haut, transparente, par-dessus le tube --- */
 #contrôles{
+  position:absolute; top:0; left:0; right:0; z-index:2;
   display:flex; flex-wrap:wrap; gap:14px; align-items:center;
   padding:10px 16px;
-  background:#01140a;
+  background:var(--panneau-fond);
+  backdrop-filter:blur(2px); /* adoucit le radar visible derrière le panneau */
   border-bottom:1px solid var(--phosphore-sombre);
   font-size:12px;
   letter-spacing:0.5px;
 }
 #contrôles label{ color:var(--phosphore-sombre); margin-right:4px; }
 #contrôles input{
-  background:#000; color:var(--phosphore);
+  background:rgba(0,0,0,0.5); color:var(--phosphore);
   border:1px solid var(--phosphore-sombre);
   font-family:var(--police-hud); font-size:12px;
   padding:3px 6px; width:80px;
 }
 #contrôles input#source{ width:280px; }
 #contrôles button{
-  background:#000; color:var(--phosphore);
+  background:rgba(0,0,0,0.5); color:var(--phosphore);
   border:1px solid var(--phosphore);
   font-family:var(--police-hud); font-size:12px;
   padding:5px 14px; cursor:pointer; letter-spacing:1px;
@@ -51,14 +127,14 @@ html,body{
 #statut{ margin-left:auto; color:var(--ambre); } /* orange = pas de signal */
 #statut.ok{ color:var(--phosphore); } /* vert = signal OK */
 
-/* --- Zone principale : scope radar + panneau des contacts --- */
-#principal{ flex:1; display:flex; min-height:0; }
-#conteneurÉcran{ flex:1; position:relative; display:flex; align-items:center; justify-content:center; }
-canvas{ image-rendering:crisp-edges; }
-
+/* --- Panneau des contacts : flotte à droite, transparent, par-dessus le tube --- */
 #panneauLatéral{
-  width:260px; border-left:1px solid var(--phosphore-sombre);
-  background:#01140a; overflow-y:auto; font-size:11px;
+  position:absolute; top:46px; right:0; bottom:0; z-index:2;
+  width:260px;
+  border-left:1px solid var(--phosphore-sombre);
+  background:var(--panneau-fond);
+  backdrop-filter:blur(2px);
+  overflow-y:auto; font-size:11px;
 }
 #panneauLatéral h2{
   font-size:11px; color:var(--phosphore-sombre); font-weight:normal;
@@ -71,4 +147,22 @@ canvas{ image-rendering:crisp-edges; }
 }
 .contact .indicatif{ color:var(--phosphore); font-size:13px; letter-spacing:1px;}
 .contact .détails{ color:var(--phosphore-sombre); }
-.contact.détecté{ background:rgba(57,255,106,0.08); } /* flash au moment de la note */
+.contact.détecté{ background:rgb(var(--vert) / .08); } /* flash au moment de la note */
+
+/* --- Boutons zoom/dézoom/recentrage : flottent en bas à gauche, par-dessus le tube --- */
+#contrôlesCarte{
+  position:absolute; bottom:16px; right:16px; z-index:2;
+  display:flex; flex-direction:column; gap:6px;
+}
+#contrôlesCarte button{
+  width:36px; height:36px;
+  display:flex; align-items:center; justify-content:center;
+  background:var(--panneau-fond);
+  backdrop-filter:blur(2px);
+  color:var(--phosphore);
+  border:1px solid var(--phosphore-sombre);
+  border-radius:50%;
+  font-family:var(--police-hud); font-size:16px;
+  cursor:pointer;
+}
+#contrôlesCarte button:hover{ background:var(--phosphore); color:#000; }

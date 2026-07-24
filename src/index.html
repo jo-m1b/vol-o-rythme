@@ -6,22 +6,42 @@
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-<div id="application">
+<!-- filtre de séparation RVB (aberration chromatique), appliqué au canvas via CSS -->
+<svg style="position:absolute;width:0;height:0" aria-hidden="true">
+  <filter id="séparationRVB" color-interpolation-filters="sRGB">
+    <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="r"/>
+    <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="g"/>
+    <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="b"/>
+    <feOffset in="r" dx="-2" result="r-décalé"/>
+    <feOffset in="b" dx="2.5" result="b-décalé"/>
+    <feBlend in="r-décalé" in2="g" mode="screen" result="rg"/>
+    <feBlend in="rg" in2="b-décalé" mode="screen"/>
+  </filter>
+</svg>
+
+<div id="cadreÉcran">
+  <canvas id="écranRadar"></canvas>
+  <div id="effetCRT"></div>
+  <div id="faisceauCRT"></div>
+
   <div id="contrôles">
-    <div><label>LAT</label><input id="lat" value="47.9029"></div>
-    <div><label>LON</label><input id="lon" value="1.9093"></div>
-    <div><label>PORTEE (NM)</label><input id="portée" value="150"></div>
+    <div><label>LAT</label><input id="lat" value="47.9006"></div>
+    <div><label>LON</label><input id="lon" value="1.9137"></div>
+    <div><label>PORTEE (KM)</label><input id="portée" value="100"></div>
     <div><label>SOURCE</label><input id="source" value="http://localhost/dump1090/data/aircraft.json"></div>
-    <div><label>VOL</label><input id="vol" type="range" min="0" max="100" value="60" style="width:80px;"></div>
     <button id="basculer">DEMARRER</button>
     <div id="statut">ARRET</div>
   </div>
-  <div id="principal">
-    <div id="conteneurÉcran"><canvas id="écranRadar"></canvas></div>
-    <div id="panneauLatéral">
-      <h2>CONTACTS</h2>
-      <div id="listeContacts"></div>
-    </div>
+
+  <div id="panneauLatéral">
+    <h2>CONTACTS</h2>
+    <div id="listeContacts"></div>
+  </div>
+
+  <div id="contrôlesCarte">
+    <button id="recentrer" title="Recentrer">⊙</button>
+    <button id="zoomPlus" title="Zoomer">+</button>
+    <button id="zoomMoins" title="Dézoomer">−</button>
   </div>
 </div>
 
