@@ -40,6 +40,11 @@ et pragmatique plutôt qu'architecture complexe.
   build step. Canvas 2D pour le dessin du radar, Web Audio API pour le son.
 - **Aucun backend perso à écrire** — dump1090 fait tout le décodage, la page
   ne fait que lire le JSON et l'afficher.
+- **Versionning** : dépôt git local (identité configurée localement au
+  dépôt : `jo` / `jo@m1b.fr`, pas de config globale touchée). Pas encore de
+  remote GitHub. Si tu modifies un fichier à la main, `git diff`/`git
+  status` permettent de repérer facilement ce qui a changé avant toute
+  nouvelle modification de code.
 
 ## Fichiers du projet
 - `src/index.html` — structure HTML de la page (contrôles, canvas du scope,
