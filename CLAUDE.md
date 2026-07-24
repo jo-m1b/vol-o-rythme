@@ -107,8 +107,24 @@ façon sans manip supplémentaire.
   l'écran, fond totalement transparent : une ligne par avion
   (`white-space:nowrap`, jamais de retour à la ligne), colonnes VOL (icône
   `.icôneCap` en `clip-path` + indicatif, même silhouette et orientation —
-  via `avion.route` — que sur le radar), DISTANCE, VITESSE, ALTITUDE
-  (alignées à droite). En-têtes avec le même design que `#basculer` (fond
+  via `avion.route` — que sur le radar ; en-tête = nombre d'avions
+  affichés, ex. "1 VOL"/"12 VOLS"), DISTANCE, VITESSE, ALTITUDE, SUIVI
+  (durée depuis le premier passage du balayage sur cet avion, dans
+  l'unité la plus lisible — s, min, h, j — via `duréeHumaine()` ;
+  réinitialisée s'il est perdu puis réacquis) — toutes alignées à droite.
+  Chaque valeur numérique suit le même principe visuel : nombre entier en
+  taille normale + unité (`km`, `km/h`, `s`...) en `.unité` (`0.6em`, plus
+  petit). Comme le reste des infos affichées, `avion.suivi` (texte affiché)
+  et `avion.suiviMinutes` (clé de tri, arrondie à la minute) sont calculés
+  une fois pour toutes au moment où le balayage peint l'avion — pas
+  recalculés à chaque frame. Tri du tableau : SUIVI décroissant, puis
+  distance croissante en cas d'égalité. Le tableau (tri + DOM) ne se
+  reconstruit lui-même que si un avion a été peint ou effacé à cette frame
+  précise (`tableauÀRafraîchir` dans `dessiner()`) — sinon son tri
+  n'aurait jamais l'occasion de refléter les changements de SUIVI. À
+  l'arrêt, comme `dessiner()` ne passe plus par ce chemin, le tableau est
+  vidé explicitement dans le gestionnaire du bouton. En-têtes avec le
+  même design que `#basculer` (fond
   vert plein, texte noir gras). Espacement normalisé partout via la
   variable `--espacement-bord` (16px) :
   - bord écran ↔ boutons (démarrer/arrêter, zoom/recentrage) : `bottom`/
@@ -124,10 +140,11 @@ façon sans manip supplémentaire.
     corrigé une fois, à ne pas réintroduire).
   Minimaliste à dessein : pas de bordure ni de
   séparateur de ligne/colonne. Le tableau entier est masqué tant qu'aucun
-  avion n'est affiché. Au passage du balayage sur un avion, plutôt que de
-  changer le fond de la ligne, l'icône `.icôneCap` reçoit la classe
-  `détecté` et prend le même effet lumineux (couleur + `drop-shadow`) que
-  l'icône correspondante sur le radar.
+  avion n'est affiché — y compris avant le premier démarrage
+  (`display:none` par défaut dans `style.css`, pas seulement piloté en JS).
+  Pas d'animation/flash dans le tableau (contrairement au radar où
+  l'icône s'illumine brièvement après une note) : `.icôneCap` y est
+  statique.
 - Plus de barre de contrôle visible : seul le bouton démarrer/arrêter
   flotte en bas à gauche de l'écran. Les champs lat/lon station, portée
   max (km) et URL source restent dans le DOM (`#contrôles`, `display:none`

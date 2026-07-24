@@ -130,6 +130,7 @@ canvas{
 /* --- Tableau des contacts : flotte en haut à gauche, minimaliste, sans
    bordures ni séparateurs, une ligne par avion (jamais de retour à la ligne) --- */
 #tableauContacts{
+  display:none; /* masqué par défaut (avant le premier avion affiché) ; JS bascule table/none */
   position:absolute; top:0; left:0; z-index:2;
   margin-top:var(--espacement-bord); /* espace en haut, pour ne pas toucher le bord de l'écran */
   border-collapse:separate;
@@ -162,7 +163,8 @@ canvas{
 
 /* icône de cap dans le tableau : même silhouette, même orientation et même
    effet lumineux au passage du balayage que sur le radar (voir
-   dessinerIcôneAvion dans app.js), en CSS clip-path + drop-shadow */
+   dessinerIcôneAvion dans app.js), sans animation ni flash (contrairement
+   à l'icône du radar) */
 .icôneCap{
   display:inline-block;
   vertical-align:middle;
@@ -170,11 +172,6 @@ canvas{
   margin-right:6px;
   background:var(--phosphore);
   clip-path: polygon(50% 0%, 80% 85%, 50% 65%, 20% 85%);
-  filter: drop-shadow(0 0 4px rgb(30,255,30));
-}
-.icôneCap.détecté{
-  background:rgb(190,255,190);
-  filter: drop-shadow(0 0 12px rgb(30,255,30));
 }
 
 /* --- Boutons zoom/dézoom/recentrage : flottent en bas à droite, par-dessus le tube --- */

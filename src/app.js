@@ -23,7 +23,7 @@ let avionsBruts = {}; // hex -> {indicatif, altitude, vitesse, distance, cap, ro
 // balayage croise sa position — les valeurs restent figées entre deux
 // passages, même si l'antenne reçoit des données plus souvent que la
 // rotation du balayage (voir le début de dessiner())
-let avions = {}; // hex -> {indicatif, altitude, vitesse, distance, cap, route, dernierSignal}
+let avions = {}; // hex -> {indicatif, altitude, vitesse, distance, cap, route, dernierSignal, débutSuivi, suivi, suiviMinutes}
 let angleBalayage = 0; // degrés, 0 = Nord, sens horaire
 let dernierTempsImage = null;
 const SECONDES_PAR_TOUR = 6; // durée d'un tour complet du balayage
@@ -67,6 +67,20 @@ function versRadians(deg){ return deg * Math.PI / 180; }
 // affiche un nombre à la française : virgule au lieu du point décimal
 function avecVirgule(nombre, décimales = 1){
   return nombre.toFixed(décimales).replace('.', ',');
+}
+
+// durée de suivi affichée dans l'unité la plus lisible selon sa grandeur
+// (secondes en dessous d'1min, minutes en dessous d'1h, heures en dessous
+// d'1j, puis jours) plutôt que toujours en secondes ou en millisecondes brutes
+function duréeHumaine(ms){
+  const secondes = Math.floor(ms / 1000);
+  if(secondes < 60) return { valeur: secondes, unité: 's' };
+  const minutes = Math.floor(secondes / 60);
+  if(minutes < 60) return { valeur: minutes, unité: 'min' };
+  const heures = Math.floor(minutes / 60);
+  if(heures < 24) return { valeur: heures, unité: 'h' };
+  const jours = Math.floor(heures / 24);
+  return { valeur: jours, unité: 'j' };
 }
 
 function distanceEnKm(lat1, lon1, lat2, lon2){
@@ -388,14 +402,32 @@ function dessiner(horodatage){
     contexte.shadowBlur = 0;
   }
 
-  // le balayage "peint" ou efface les avions affichés — jamais le polling directement :
+  // le balayage "peint" ou efface les avions affichés — jamais le polling directement.
+  // Le tableau (tri + DOM), lui, ne doit se reconstruire que si quelque chose a
+  // réellement changé à ce passage — sinon son tri (par SUIVI) ne bougerait
+  // jamais tant qu'aucun avion n'est peint/effacé à cette frame précise
+  let tableauÀRafraîchir = false;
   if(enMarche){
     // peindre : un avion des données brutes est ajouté/rafraîchi dans l'affichage
     // au moment précis où le balayage croise SA position actuelle
     Object.entries(avionsBruts).forEach(([hex, brut]) => {
       if(angleFranchi(balayagePrécédent, angleBalayage, brut.cap)){
-        avions[hex] = { ...brut, dernierSignal: performance.now() };
+        const précédent = avions[hex];
+        // conserve l'horodatage du premier passage (pas celui-ci) tant que
+        // l'avion reste affiché en continu, pour calculer la durée de suivi
+        const débutSuivi = précédent ? précédent.débutSuivi : performance.now();
+        const millisSuivi = performance.now() - débutSuivi;
+        avions[hex] = {
+          ...brut,
+          dernierSignal: performance.now(),
+          débutSuivi,
+          // valeur affichée ET clé de tri figées ici : ne se rafraîchissent
+          // qu'au passage du balayage, comme le reste des infos affichées
+          suivi: duréeHumaine(millisSuivi),
+          suiviMinutes: Math.round(millisSuivi / 60000)
+        };
         jouerNote(avions[hex]);
+        tableauÀRafraîchir = true;
       }
     });
     // effacer : un avion disparu du flux n'est retiré de l'affichage que
@@ -403,6 +435,7 @@ function dessiner(horodatage){
     Object.keys(avions).forEach(hex => {
       if(!(hex in avionsBruts) && angleFranchi(balayagePrécédent, angleBalayage, avions[hex].cap)){
         delete avions[hex];
+        tableauÀRafraîchir = true;
       }
     });
   }
@@ -431,20 +464,31 @@ function dessiner(horodatage){
     contexte.font = '16px monospace';
     contexte.fillText(`${Math.round(avion.distance)}km`, x, y + 44);
 
-    fragmentsListe.push({hex, avion, lumineux});
+    fragmentsListe.push({hex, avion});
   });
 
-  elementTableauContacts.style.display = fragmentsListe.length > 0 ? 'table' : 'none';
-  elementEnTêteVol.textContent = `${fragmentsListe.length} VOL${fragmentsListe.length > 1 ? 'S' : ''}`;
-  fragmentsListe.sort((a,b) => a.avion.distance - b.avion.distance);
-  elementCorpsTableau.innerHTML = fragmentsListe.map(({avion, lumineux}) => `
+  // le tableau (tri + DOM) ne se reconstruit que si un avion a été peint/effacé
+  // à cette frame — sinon son tri par SUIVI ne refléterait jamais les changements
+  if(tableauÀRafraîchir){
+    elementTableauContacts.style.display = fragmentsListe.length > 0 ? 'table' : 'none';
+    elementEnTêteVol.textContent = `${fragmentsListe.length} VOL${fragmentsListe.length > 1 ? 'S' : ''}`;
+    // tri : SUIVI décroissant (arrondi à la minute, figé au balayage), puis distance croissante
+    fragmentsListe.sort((a,b) => {
+      if(b.avion.suiviMinutes !== a.avion.suiviMinutes) return b.avion.suiviMinutes - a.avion.suiviMinutes;
+      return a.avion.distance - b.avion.distance;
+    });
+    elementCorpsTableau.innerHTML = fragmentsListe.map(({avion}) => {
+      return `
     <tr>
-      <td><span class="icôneCap ${lumineux ? 'détecté' : ''}" style="transform:rotate(${avion.route}deg)"></span> <span class="indicatif">${avion.indicatif}</span></td>
+      <td><span class="icôneCap" style="transform:rotate(${avion.route}deg)"></span> <span class="indicatif">${avion.indicatif}</span></td>
       <td>${Math.round(avion.distance)}<span class="unité">km</span></td>
       <td>${avion.vitesse != null ? Math.round(avion.vitesse) : '--'}<span class="unité">km/h</span></td>
       <td>${avion.altitude != null ? Math.round(avion.altitude) : '--'}<span class="unité">km</span></td>
+      <td>${avion.suivi.valeur}<span class="unité">${avion.suivi.unité}</span></td>
     </tr>
-  `).join('');
+  `;
+    }).join('');
+  }
 
   requestAnimationFrame(dessiner);
 }
@@ -464,6 +508,10 @@ boutonBasculer.addEventListener('click', () => {
     // à l'arrêt, tous les avions affichés disparaissent immédiatement ; ils ne
     // réapparaîtront qu'un par un, une fois de nouveau peints par le balayage
     avions = {};
+    // le tableau ne se reconstruit plus qu'au passage du balayage (voir
+    // dessiner()), donc il faut ici l'effacer explicitement
+    elementTableauContacts.style.display = 'none';
+    elementCorpsTableau.innerHTML = '';
   }
 });
 
