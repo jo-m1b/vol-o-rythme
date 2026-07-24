@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<title>VOL-O-RYTHME // ADS-B SCOPE</title>
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<div id="application">
+  <div id="contrôles">
+    <div><label>LAT</label><input id="lat" value="47.9029"></div>
+    <div><label>LON</label><input id="lon" value="1.9093"></div>
+    <div><label>PORTEE (NM)</label><input id="portée" value="150"></div>
+    <div><label>SOURCE</label><input id="source" value="http://localhost/dump1090/data/aircraft.json"></div>
+    <div><label>VOL</label><input id="vol" type="range" min="0" max="100" value="60" style="width:80px;"></div>
+    <button id="basculer">DEMARRER</button>
+    <div id="statut">ARRET</div>
+  </div>
+  <div id="principal">
+    <div id="conteneurÉcran"><canvas id="écranRadar"></canvas></div>
+    <div id="panneauLatéral">
+      <h2>CONTACTS</h2>
+      <div id="listeContacts"></div>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

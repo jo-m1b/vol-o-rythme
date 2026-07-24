@@ -1,0 +1,74 @@
+/* Palette "écran phosphore vert" + police monospace pour tout le HUD */
+:root{
+  --fond:#020a04;
+  --face-écran:#03150a;
+  --phosphore:#39ff6a;
+  --phosphore-sombre:#0e5c2a;
+  --phosphore-faible:#0a3a1c;
+  --ambre:#ffb000;
+  --police-hud: "Courier New", ui-monospace, monospace;
+}
+
+*{box-sizing:border-box;}
+
+html,body{
+  margin:0; padding:0; height:100%;
+  background:var(--fond);
+  color:var(--phosphore);
+  font-family:var(--police-hud);
+  overflow:hidden; /* pas de défilement, l'appli tient dans la fenêtre */
+}
+
+#application{
+  display:flex; flex-direction:column;
+  height:100%;
+}
+
+/* --- Barre de contrôle (lat/lon station, portée, source JSON, volume...) --- */
+#contrôles{
+  display:flex; flex-wrap:wrap; gap:14px; align-items:center;
+  padding:10px 16px;
+  background:#01140a;
+  border-bottom:1px solid var(--phosphore-sombre);
+  font-size:12px;
+  letter-spacing:0.5px;
+}
+#contrôles label{ color:var(--phosphore-sombre); margin-right:4px; }
+#contrôles input{
+  background:#000; color:var(--phosphore);
+  border:1px solid var(--phosphore-sombre);
+  font-family:var(--police-hud); font-size:12px;
+  padding:3px 6px; width:80px;
+}
+#contrôles input#source{ width:280px; }
+#contrôles button{
+  background:#000; color:var(--phosphore);
+  border:1px solid var(--phosphore);
+  font-family:var(--police-hud); font-size:12px;
+  padding:5px 14px; cursor:pointer; letter-spacing:1px;
+}
+#contrôles button:hover{ background:var(--phosphore); color:#000; }
+#statut{ margin-left:auto; color:var(--ambre); } /* orange = pas de signal */
+#statut.ok{ color:var(--phosphore); } /* vert = signal OK */
+
+/* --- Zone principale : scope radar + panneau des contacts --- */
+#principal{ flex:1; display:flex; min-height:0; }
+#conteneurÉcran{ flex:1; position:relative; display:flex; align-items:center; justify-content:center; }
+canvas{ image-rendering:crisp-edges; }
+
+#panneauLatéral{
+  width:260px; border-left:1px solid var(--phosphore-sombre);
+  background:#01140a; overflow-y:auto; font-size:11px;
+}
+#panneauLatéral h2{
+  font-size:11px; color:var(--phosphore-sombre); font-weight:normal;
+  letter-spacing:2px; margin:0; padding:10px 12px;
+  border-bottom:1px solid var(--phosphore-sombre);
+}
+.contact{
+  padding:8px 12px; border-bottom:1px solid var(--phosphore-faible);
+  line-height:1.5;
+}
+.contact .indicatif{ color:var(--phosphore); font-size:13px; letter-spacing:1px;}
+.contact .détails{ color:var(--phosphore-sombre); }
+.contact.détecté{ background:rgba(57,255,106,0.08); } /* flash au moment de la note */
