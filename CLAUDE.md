@@ -103,31 +103,78 @@ façon sans manip supplémentaire.
   À l'arrêt, `avions` est vidé d'un coup (tout disparaît immédiatement) ;
   au redémarrage, les avions ne réapparaissent qu'un par un, au fur et à
   mesure d'un nouveau balayage
-- Panneau latéral listant les contacts en direct (callsign, alt, vitesse,
-  distance, cap)
-- Champs de contrôle : lat/lon station, portée max (km), URL de la source
-  JSON, bouton démarrer/arrêter (pas de réglage de volume dans l'appli — le
-  son sort toujours à volume max, contrôlé par le système)
+- Tableau des contacts en direct (`#tableauContacts`), en haut à gauche de
+  l'écran, fond totalement transparent : une ligne par avion
+  (`white-space:nowrap`, jamais de retour à la ligne), colonnes VOL (icône
+  `.icôneCap` en `clip-path` + indicatif, même silhouette et orientation —
+  via `avion.route` — que sur le radar), DISTANCE, VITESSE, ALTITUDE
+  (alignées à droite). En-têtes avec le même design que `#basculer` (fond
+  vert plein, texte noir gras). Espacement normalisé partout via la
+  variable `--espacement-bord` (16px) :
+  - bord écran ↔ boutons (démarrer/arrêter, zoom/recentrage) : `bottom`/
+    `left`/`right` du bouton.
+  - bord écran ↔ tableau : `margin-top` sur `#tableauContacts` (le
+    tableau reste en `top:0;left:0`, seul un `margin-top` l'écarte du
+    haut de l'écran — pas de padding sur les `th`/`td`, ça doublonnerait).
+  - bord gauche du tableau ↔ 1re colonne, et colonne ↔ colonne :
+    `border-spacing` sur `#tableauContacts` (`border-collapse:separate`).
+    Avec `border-spacing`, un seul mécanisme suffit pour les deux — la
+    propriété écarte aussi bien les cellules entre elles que du bord du
+    tableau, donc ajouter du padding par-dessus double l'espacement (déjà
+    corrigé une fois, à ne pas réintroduire).
+  Minimaliste à dessein : pas de bordure ni de
+  séparateur de ligne/colonne. Le tableau entier est masqué tant qu'aucun
+  avion n'est affiché. Au passage du balayage sur un avion, plutôt que de
+  changer le fond de la ligne, l'icône `.icôneCap` reçoit la classe
+  `détecté` et prend le même effet lumineux (couleur + `drop-shadow`) que
+  l'icône correspondante sur le radar.
+- Plus de barre de contrôle visible : seul le bouton démarrer/arrêter
+  flotte en bas à gauche de l'écran. Les champs lat/lon station, portée
+  max (km) et URL source restent dans le DOM (`#contrôles`, `display:none`
+  dans `style.css`) avec leurs valeurs par défaut — `app.js` les lit
+  toujours via `getElementById`, ils sont juste masqués, pas supprimés
+  (pas de réglage de volume dans l'appli — le son sort toujours à volume
+  max, contrôlé par le système)
 - Effet "tube cathodique" sur toute l'application (pas seulement le
   radar), technique et teinte reprises de https://ittysockets.com/status
   (vert `rgb(30 255 30)`, variable `--vert` dans `style.css`) : vignette
-  (bords assombris), grille phosphore verticale+horizontale scintillante
-  (`#effetCRT`), faisceau de balayage animé façon rafraîchissement CRT
-  (`#faisceauCRT`, ~60Hz), aberration chromatique RVB sur le canvas via un
-  filtre SVG (`#séparationRVB` dans `index.html`). Le canvas occupe tout
-  l'écran ; la barre de contrôle et le panneau latéral flottent par-dessus
-  en position absolue, avec un fond semi-transparent + `backdrop-filter`,
-  pour laisser voir le radar en dessous
+  (`#vignetteCRT`, bords assombris), grille phosphore verticale+horizontale
+  scintillante (`#effetCRT`), faisceau de balayage animé façon
+  rafraîchissement CRT (`#faisceauCRT`, ~60Hz), aberration chromatique RVB
+  sur le canvas via un filtre SVG (`#séparationRVB` dans `index.html`).
+  - `#effetCRT`/`#faisceauCRT` sont en `z-index:3`, **au-dessus** des
+    panneaux flottants (`z-index:2`), pour que la grille/le scintillement/
+    le faisceau s'appliquent aussi à l'UI, pas seulement au radar en
+    dessous. `#vignetteCRT`, elle, est repassée en `z-index:1` (sous l'UI) :
+    bien plus sombre que les deux autres (jusqu'à 85% opaque), elle rendait
+    les boutons illisibles posée par-dessus ; la vignette du radar au
+    centre n'est pas affectée par ce choix, seuls ses bords sous l'UI le
+    sont. Équilibre trouvé après un aller-retour — ne pas remettre
+    `#vignetteCRT` en `z-index:3` sans revoir son opacité d'abord.
+    La vignette reste un calque à part entière plutôt qu'un `box-shadow`
+    sur `#cadreÉcran` : un `box-shadow` d'ancêtre ne peut de toute façon
+    jamais passer au-dessus de ses propres enfants
+  - Le canvas occupe tout l'écran ; les panneaux flottent par-dessus en
+    position absolue, avec un fond semi-transparent + `backdrop-filter`,
+    pour laisser voir le radar en dessous
   - Piège JS : `--phosphore`/`--phosphore-sombre` sont lues par `app.js` via
     `getComputedStyle().getPropertyValue()` pour colorer le canvas ; leur
     valeur doit rester **littérale** (`rgb(30 255 30 / .6)`), pas un
     `var(--vert)` imbriqué, car les navigateurs ne développent pas les
     `var()` imbriqués dans une propriété custom qu'on relit ainsi en JS
-- Zoom / pan façon carte : boutons `+`/`−`/`⊙` flottants en bas à gauche
+- Zoom / pan façon carte : boutons `+`/`−`/`⊙` flottants en bas à droite
   (zoomer, dézoomer, recentrer), glisser-déposer à la souris sur le canevas
-  pour déplacer la vue. Purement visuel — n'affecte pas le calcul des
-  distances/caps réels ni le déclenchement des notes au passage du
-  balayage (basé sur le cap absolu, pas la position à l'écran)
+  pour déplacer la vue, molette pour zoomer/dézoomer. Purement visuel —
+  n'affecte pas le calcul des distances/caps réels ni le déclenchement des
+  notes au passage du balayage (basé sur le cap absolu, pas la position à
+  l'écran). Bouton recentrer masqué si déjà centré, boutons zoom masqués
+  aux bornes min/max.
+- Bouton plein écran (`#pleinÉcran`), sous les boutons zoom/recentrer,
+  même style/taille. API Fullscreen native (`requestFullscreen`/
+  `exitFullscreen` sur `document.documentElement`) ; icône et `title`
+  changent selon l'état (`↗↙` "Plein écran" / `↘↖` "Quitter le plein
+  écran"), mis à jour via l'évènement `fullscreenchange` — couvre aussi
+  une sortie hors du bouton (touche Échap).
 
 ## Pistes d'amélioration possibles (non prioritaires, à la demande)
 - Meilleure gestion des avions perdus (fade out progressif au lieu de
@@ -143,6 +190,17 @@ façon sans manip supplémentaire.
   monospace pour les données, effet de rémanence sur le balayage. Éviter
   tout look "dashboard SaaS moderne" (pas de cartes blanches, pas de
   gradients pastel).
+- Pas de bords arrondis (`border-radius`) nulle part dans l'UI — angles
+  droits partout, esprit boîtier/écran d'appareil de mesure des années
+  60-80, pas d'esthétique "app mobile" moderne. Rester simple.
+- Les boutons dont le texte peut changer (ex: DÉMARRER/ARRÊTER) ont une
+  taille fixe (`width`/`height` en dur), pour ne pas redimensionner au fil
+  des clics.
+- Un bouton n'apparaît que si l'action qu'il propose est possible (ex:
+  bouton recentrer masqué si le radar est déjà centré, zoom masqué à la
+  borne min/max) — plus simple qu'un bouton désactivé mais cliquable.
+- Boutons : fond vert plein (`--phosphore`) avec texte noir, **sans bordure
+  et sans effet de survol** (pas de `:hover`). Rester simple.
 - HTML/CSS/JS séparés en trois fichiers (`index.html`, `style.css`,
   `app.js`), vanilla, pas de build step. Commenter le code pour expliquer le
   "pourquoi" des parties non triviales (formules géométriques, mapping son,

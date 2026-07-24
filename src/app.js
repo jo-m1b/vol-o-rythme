@@ -9,7 +9,9 @@ const canevas = document.getElementById('écranRadar');
 const contexte = canevas.getContext('2d');
 const cadreÉcran = document.getElementById('cadreÉcran');
 const elementStatut = document.getElementById('statut');
-const elementListeContacts = document.getElementById('listeContacts');
+const elementTableauContacts = document.getElementById('tableauContacts');
+const elementCorpsTableau = document.getElementById('corpsTableauContacts');
+const elementEnTêteVol = document.getElementById('enTêteVol');
 const boutonBasculer = document.getElementById('basculer');
 
 let enMarche = false;
@@ -191,17 +193,21 @@ function jouerNote(avion){
 // Zoom / déplacement (pan) du radar, comme sur une carte
 // ------------------------------------------------------------
 
+const boutonZoomPlus = document.getElementById('zoomPlus');
+const boutonZoomMoins = document.getElementById('zoomMoins');
+const boutonRecentrer = document.getElementById('recentrer');
+
 const ZOOM_MIN = 0.5, ZOOM_MAX = 5, ZOOM_PAS = 1.2;
 let zoom = 1 / ZOOM_PAS; // dézoomé d'un cran par défaut, pour que les bords du radar ne touchent pas l'écran
 let décalageX = 0, décalageY = 0; // pan courant, en pixels écran
 
-document.getElementById('zoomPlus').addEventListener('click', () => {
+boutonZoomPlus.addEventListener('click', () => {
   zoom = Math.min(ZOOM_MAX, zoom * ZOOM_PAS);
 });
-document.getElementById('zoomMoins').addEventListener('click', () => {
+boutonZoomMoins.addEventListener('click', () => {
   zoom = Math.max(ZOOM_MIN, zoom / ZOOM_PAS);
 });
-document.getElementById('recentrer').addEventListener('click', () => {
+boutonRecentrer.addEventListener('click', () => {
   décalageX = 0;
   décalageY = 0;
 });
@@ -237,6 +243,29 @@ window.addEventListener('mouseup', () => {
   enGlissement = false;
   canevas.style.cursor = 'grab';
 });
+
+// ------------------------------------------------------------
+// Plein écran
+// ------------------------------------------------------------
+
+const boutonPleinÉcran = document.getElementById('pleinÉcran');
+
+function actualiserBoutonPleinÉcran(){
+  const enPleinÉcran = document.fullscreenElement != null;
+  boutonPleinÉcran.textContent = enPleinÉcran ? '↘↖' : '↗↙';
+  boutonPleinÉcran.title = enPleinÉcran ? 'Quitter le plein écran' : 'Plein écran';
+}
+
+boutonPleinÉcran.addEventListener('click', () => {
+  if(document.fullscreenElement){
+    document.exitFullscreen();
+  }else{
+    document.documentElement.requestFullscreen();
+  }
+});
+// couvre aussi une sortie du plein écran hors du bouton (touche Échap, etc.)
+document.addEventListener('fullscreenchange', actualiserBoutonPleinÉcran);
+actualiserBoutonPleinÉcran();
 
 // ------------------------------------------------------------
 // Rendu du scope (canevas) : cercles gradués, balayage, avions
@@ -291,6 +320,11 @@ function dessiner(horodatage){
   const centreY = hauteur/2 + décalageY;
   const rayon = (Math.min(largeur,hauteur)/2 - 10) * zoom;
   const portéeMax = parseFloat(document.getElementById('portée').value) || 150;
+
+  // affichage KISS : un bouton n'apparaît que si l'action qu'il propose est possible
+  boutonRecentrer.style.display = (décalageX === 0 && décalageY === 0) ? 'none' : 'flex';
+  boutonZoomPlus.style.display = zoom < ZOOM_MAX ? 'flex' : 'none';
+  boutonZoomMoins.style.display = zoom > ZOOM_MIN ? 'flex' : 'none';
 
   // fond semi-transparent au lieu d'un effacement complet -> traînée de rémanence phosphore
   contexte.fillStyle = 'rgba(2,10,4,0.16)';
@@ -400,13 +434,16 @@ function dessiner(horodatage){
     fragmentsListe.push({hex, avion, lumineux});
   });
 
+  elementTableauContacts.style.display = fragmentsListe.length > 0 ? 'table' : 'none';
+  elementEnTêteVol.textContent = `${fragmentsListe.length} VOL${fragmentsListe.length > 1 ? 'S' : ''}`;
   fragmentsListe.sort((a,b) => a.avion.distance - b.avion.distance);
-  elementListeContacts.innerHTML = fragmentsListe.map(({avion, lumineux}) => `
-    <div class="contact ${lumineux ? 'détecté' : ''}">
-      <div class="indicatif">${avion.indicatif}</div>
-      <div class="détails">ALT ${avion.altitude != null ? avecVirgule(avion.altitude) : '--'}km  VIT ${avion.vitesse != null ? avecVirgule(avion.vitesse) : '--'}km/h</div>
-      <div class="détails">DIST ${avecVirgule(avion.distance)}km  CAP ${avion.cap.toFixed(0)}°</div>
-    </div>
+  elementCorpsTableau.innerHTML = fragmentsListe.map(({avion, lumineux}) => `
+    <tr>
+      <td><span class="icôneCap ${lumineux ? 'détecté' : ''}" style="transform:rotate(${avion.route}deg)"></span> <span class="indicatif">${avion.indicatif}</span></td>
+      <td>${Math.round(avion.distance)}<span class="unité">km</span></td>
+      <td>${avion.vitesse != null ? Math.round(avion.vitesse) : '--'}<span class="unité">km/h</span></td>
+      <td>${avion.altitude != null ? Math.round(avion.altitude) : '--'}<span class="unité">km</span></td>
+    </tr>
   `).join('');
 
   requestAnimationFrame(dessiner);
@@ -418,7 +455,7 @@ function dessiner(horodatage){
 
 boutonBasculer.addEventListener('click', () => {
   enMarche = !enMarche;
-  boutonBasculer.textContent = enMarche ? 'ARRETER' : 'DEMARRER';
+  boutonBasculer.textContent = enMarche ? 'ARRÊTER' : 'DÉMARRER';
   if(enMarche){
     // l'AudioContext ne peut être créé qu'après une interaction utilisateur
     if(!contexteAudio) contexteAudio = new (window.AudioContext || window.webkitAudioContext)();

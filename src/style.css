@@ -18,6 +18,7 @@
   --grille-crt: 2px; /* pas de la grille phosphore */
   --grille-v: 0.1; /* opacité des lignes verticales de la grille */
   --grille-h: 0.7; /* opacité des lignes horizontales (scanlines) */
+  --espacement-bord: 16px; /* même espacement partout : bords d'écran, colonnes du tableau */
 }
 
 *{box-sizing:border-box;}
@@ -36,9 +37,6 @@ html,body{
   height:100%; width:100%;
   display:flex; align-items:center; justify-content:center;
   overflow:hidden; /* rogne le canvas et l'overlay sur les bords de la fenêtre */
-  box-shadow:
-    inset 0 0 160px 60px rgba(0,0,0,0.85), /* vignette : bords assombris, effet de verre bombé */
-    inset 0 0 40px 10px rgba(0,0,0,0.6);
 }
 canvas{
   image-rendering:crisp-edges; display:block;
@@ -50,7 +48,10 @@ canvas{
 #effetCRT{
   position:absolute; inset:0;
   pointer-events:none;
-  z-index:1; /* au-dessus du canvas, en dessous des panneaux flottants */
+  /* au-dessus de TOUT, y compris les panneaux/boutons flottants (z-index 2) :
+     sur un vrai tube, l'effet de l'écran s'applique à ce qui est affiché
+     dessus, pas seulement au radar en dessous */
+  z-index:3;
   background:
     repeating-linear-gradient(
       to right,
@@ -76,7 +77,7 @@ canvas{
 #faisceauCRT{
   position:absolute; inset:0;
   pointer-events:none;
-  z-index:1;
+  z-index:3; /* même raison que #effetCRT ci-dessus */
   backdrop-filter:brightness(1.08);
   -webkit-backdrop-filter:brightness(1.08);
   mask-image:
@@ -98,71 +99,95 @@ canvas{
   100% { mask-position:0 106%, 0 140%; -webkit-mask-position:0 106%, 0 140%; }
 }
 
-/* --- Barre de contrôle : flotte en haut, transparente, par-dessus le tube --- */
-#contrôles{
-  position:absolute; top:0; left:0; right:0; z-index:2;
-  display:flex; flex-wrap:wrap; gap:14px; align-items:center;
-  padding:10px 16px;
-  background:var(--panneau-fond);
-  backdrop-filter:blur(2px); /* adoucit le radar visible derrière le panneau */
-  border-bottom:1px solid var(--phosphore-sombre);
-  font-size:12px;
-  letter-spacing:0.5px;
+/* vignette : bords assombris, effet de verre bombé. Reste SOUS les panneaux/
+   boutons (contrairement à #effetCRT/#faisceauCRT) : elle est bien plus
+   sombre qu'eux (jusqu'à 85% opaque) et les rendait illisibles posée
+   par-dessus. La grille/scintillement/faisceau, plus légers, restent eux
+   au-dessus de l'UI — la vignette du radar au centre n'est pas affectée */
+#vignetteCRT{
+  position:absolute; inset:0;
+  pointer-events:none;
+  z-index:1;
+  box-shadow:
+    inset 0 0 160px 60px rgba(0,0,0,0.85),
+    inset 0 0 40px 10px rgba(0,0,0,0.6);
 }
-#contrôles label{ color:var(--phosphore-sombre); margin-right:4px; }
-#contrôles input{
-  background:rgba(0,0,0,0.5); color:var(--phosphore);
-  border:1px solid var(--phosphore-sombre);
-  font-family:var(--police-hud); font-size:12px;
-  padding:3px 6px; width:80px;
-}
-#contrôles input#source{ width:280px; }
-#contrôles button{
-  background:rgba(0,0,0,0.5); color:var(--phosphore);
-  border:1px solid var(--phosphore);
-  font-family:var(--police-hud); font-size:12px;
-  padding:5px 14px; cursor:pointer; letter-spacing:1px;
-}
-#contrôles button:hover{ background:var(--phosphore); color:#000; }
-#statut{ margin-left:auto; color:var(--ambre); } /* orange = pas de signal */
-#statut.ok{ color:var(--phosphore); } /* vert = signal OK */
 
-/* --- Panneau des contacts : flotte à droite, transparent, par-dessus le tube --- */
-#panneauLatéral{
-  position:absolute; top:46px; right:0; bottom:0; z-index:2;
-  width:260px;
-  border-left:1px solid var(--phosphore-sombre);
-  background:var(--panneau-fond);
-  backdrop-filter:blur(2px);
-  overflow-y:auto; font-size:11px;
-}
-#panneauLatéral h2{
-  font-size:11px; color:var(--phosphore-sombre); font-weight:normal;
-  letter-spacing:2px; margin:0; padding:10px 12px;
-  border-bottom:1px solid var(--phosphore-sombre);
-}
-.contact{
-  padding:8px 12px; border-bottom:1px solid var(--phosphore-faible);
-  line-height:1.5;
-}
-.contact .indicatif{ color:var(--phosphore); font-size:13px; letter-spacing:1px;}
-.contact .détails{ color:var(--phosphore-sombre); }
-.contact.détecté{ background:rgb(var(--vert) / .08); } /* flash au moment de la note */
+/* --- Réglages (lat/lon/portée/source/statut) : gardés dans le DOM pour
+   app.js, mais plus affichés depuis qu'il n'y a plus de barre de contrôle --- */
+#contrôles{ display:none; }
 
-/* --- Boutons zoom/dézoom/recentrage : flottent en bas à gauche, par-dessus le tube --- */
+/* --- Bouton démarrer/arrêter : flotte en bas à gauche, par-dessus le tube --- */
+#basculer{
+  position:absolute; bottom:var(--espacement-bord); left:var(--espacement-bord); z-index:2;
+  width:150px; height:44px; /* taille fixe : ne bouge pas entre "DEMARRER" et "ARRETER" */
+  background:var(--phosphore); /* fond plein, pour bien ressortir */
+  color:#000; border:none;
+  font-family:var(--police-hud); font-size:20px; font-weight:bold;
+  cursor:pointer; letter-spacing:1px;
+}
+
+/* --- Tableau des contacts : flotte en haut à gauche, minimaliste, sans
+   bordures ni séparateurs, une ligne par avion (jamais de retour à la ligne) --- */
+#tableauContacts{
+  position:absolute; top:0; left:0; z-index:2;
+  margin-top:var(--espacement-bord); /* espace en haut, pour ne pas toucher le bord de l'écran */
+  border-collapse:separate;
+  /* border-spacing sépare aussi bien les colonnes entre elles que la 1re
+     colonne du bord gauche du tableau (comportement natif de la propriété) :
+     un seul mécanisme pour les deux, pas de padding en plus qui doublerait
+     l'espacement avec le bord */
+  border-spacing:var(--espacement-bord) 0;
+  font-size:24px;
+  white-space:nowrap;
+}
+/* en-têtes (VOL, DISTANCE, VITESSE, ALTITUDE) : même design que #basculer */
+#tableauContacts th{
+  background:var(--phosphore); color:#000;
+  font-weight:bold; letter-spacing:1px; text-align:left;
+  font-size:20px;
+  padding:6px 12px;
+}
+#tableauContacts td{
+  color:var(--phosphore);
+  padding:5px 12px;
+}
+#tableauContacts .indicatif{ font-weight:bold; }
+#tableauContacts .unité{ font-size:0.6em; } /* "km"/"km/h" plus petits que la valeur */
+/* DISTANCE, VITESSE, ALTITUDE : alignées à droite (colonnes 2 à 4, l'icône+nom reste à gauche) */
+#tableauContacts th:nth-child(n+2),
+#tableauContacts td:nth-child(n+2){
+  text-align:right;
+}
+
+/* icône de cap dans le tableau : même silhouette, même orientation et même
+   effet lumineux au passage du balayage que sur le radar (voir
+   dessinerIcôneAvion dans app.js), en CSS clip-path + drop-shadow */
+.icôneCap{
+  display:inline-block;
+  vertical-align:middle;
+  width:20px; height:20px;
+  margin-right:6px;
+  background:var(--phosphore);
+  clip-path: polygon(50% 0%, 80% 85%, 50% 65%, 20% 85%);
+  filter: drop-shadow(0 0 4px rgb(30,255,30));
+}
+.icôneCap.détecté{
+  background:rgb(190,255,190);
+  filter: drop-shadow(0 0 12px rgb(30,255,30));
+}
+
+/* --- Boutons zoom/dézoom/recentrage : flottent en bas à droite, par-dessus le tube --- */
 #contrôlesCarte{
-  position:absolute; bottom:16px; right:16px; z-index:2;
+  position:absolute; bottom:var(--espacement-bord); right:var(--espacement-bord); z-index:2;
   display:flex; flex-direction:column; gap:6px;
 }
 #contrôlesCarte button{
-  width:36px; height:36px;
+  width:44px; height:44px;
   display:flex; align-items:center; justify-content:center;
-  background:var(--panneau-fond);
-  backdrop-filter:blur(2px);
-  color:var(--phosphore);
-  border:1px solid var(--phosphore-sombre);
-  border-radius:50%;
-  font-family:var(--police-hud); font-size:16px;
+  background:var(--phosphore); /* fond plein, pour bien ressortir */
+  color:#000; border:none;
+  font-family:var(--police-hud); font-size:30px; font-weight:bold;
   cursor:pointer;
 }
-#contrôlesCarte button:hover{ background:var(--phosphore); color:#000; }
+#pleinÉcran{ font-size:18px; } /* 2 glyphes (↗↙ / ↘↖) plutôt qu'1 : police réduite pour tenir dans le bouton */

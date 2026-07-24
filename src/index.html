@@ -23,25 +23,31 @@
   <canvas id="écranRadar"></canvas>
   <div id="effetCRT"></div>
   <div id="faisceauCRT"></div>
+  <div id="vignetteCRT"></div>
 
+  <!-- réglages conservés dans le DOM mais non affichés : app.js les lit toujours -->
   <div id="contrôles">
     <div><label>LAT</label><input id="lat" value="47.9006"></div>
     <div><label>LON</label><input id="lon" value="1.9137"></div>
     <div><label>PORTEE (KM)</label><input id="portée" value="100"></div>
     <div><label>SOURCE</label><input id="source" value="http://localhost/dump1090/data/aircraft.json"></div>
-    <button id="basculer">DEMARRER</button>
     <div id="statut">ARRET</div>
   </div>
 
-  <div id="panneauLatéral">
-    <h2>CONTACTS</h2>
-    <div id="listeContacts"></div>
-  </div>
+  <button id="basculer">DÉMARRER</button>
+
+  <table id="tableauContacts">
+    <thead>
+      <tr><th id="enTêteVol">VOL</th><th>DISTANCE</th><th>VITESSE</th><th>ALTITUDE</th></tr>
+    </thead>
+    <tbody id="corpsTableauContacts"></tbody>
+  </table>
 
   <div id="contrôlesCarte">
     <button id="recentrer" title="Recentrer">⊙</button>
     <button id="zoomPlus" title="Zoomer">+</button>
     <button id="zoomMoins" title="Dézoomer">−</button>
+    <button id="pleinÉcran" title="Plein écran">↗↙</button>
   </div>
 </div>
 
