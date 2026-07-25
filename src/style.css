@@ -173,6 +173,17 @@ canvas{
   background:var(--phosphore);
   clip-path: polygon(50% 0%, 80% 85%, 50% 65%, 20% 85%);
 }
+/* contact entendu sans fix GPS : pas d'icône orientable, "?" à la place */
+.sansGps{
+  display:inline-block;
+  vertical-align:middle;
+  width:20px; height:20px;
+  margin-right:6px;
+  line-height:20px;
+  text-align:center;
+  font-weight:bold;
+  color:var(--phosphore);
+}
 
 /* --- Boutons zoom/dézoom/recentrage : flottent en bas à droite, par-dessus le tube --- */
 #contrôlesCarte{

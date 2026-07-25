@@ -17,22 +17,29 @@ const boutonBasculer = document.getElementById('basculer');
 let enMarche = false;
 let contexteAudio = null;
 // avionsBruts : dernières données reçues de dump1090, rafraîchies en continu par le polling
-let avionsBruts = {}; // hex -> {indicatif, altitude, vitesse, lat, lon, gpsFrais, distance, cap, route}
+let avionsBruts = {}; // hex -> {…, sansGps?, débutSuivi?}
 // avions : ce qui est réellement affiché à l'écran. Comme sur un vrai radar,
 // un avion n'est "peint" (ajouté, rafraîchi ou effacé) que lorsque le
 // balayage croise sa position — les valeurs restent figées entre deux
 // passages, même si l'antenne reçoit des données plus souvent que la
 // rotation du balayage (voir le début de dessiner())
 let avions = {}; // hex -> {…, trajectoire:[{distance,cap},…], perduDepuis?}
+// le poll peut ajouter/retirer des contacts sans GPS (tableau seulement) :
+// il faut alors reconstruire le tableau hors du chemin "peinture balayage"
+let tableauÀRafraîchirPoll = false;
 let angleBalayage = 0; // degrés, 0 = Nord, sens horaire
 let dernierTempsImage = null;
 const SECONDES_PAR_TOUR = 6; // durée d'un tour complet du balayage
 // durée du fade-out une fois l'avion marqué perdu au passage du balayage
 // (la disparition radio, elle, n'efface toujours l'affichage qu'au prochain croisement)
 const DURÉE_FADE_MS = 3000;
-// historique de positions peintes au balayage (~1 min à 6 s/tour) — plafonné
-// pour limiter le coût de dessin tout en gardant une traînée lisible
-const MAX_POINTS_TRAJECTOIRE = 10;
+// la traînée s'allonge à chaque peinture tant que l'avion reste affiché ;
+// elle n'est vidée qu'à la perte / réacquisition (pas de plafond artificiel)
+// dump1090 laisse des entrées périmées dans le JSON : au-delà de ce délai
+// sans message reçu (`seen`), on les traite comme perdus (fade / retrait tableau)
+const SEEN_MAX = 60;
+// repli pour l'extrapolation quand dump1090 n'a pas encore (ou plus) de vitesse
+const VITESSE_EXTRAPOLATION_DÉFAUT_KMH = 500;
 
 function redimensionner(){
   // le canevas remplit tout le rectangle de la fenêtre (pas seulement un carré
@@ -146,34 +153,81 @@ async function récupérerDonnées(){
     const hexVus = new Set();
     // "aircraft" est le nom de champ imposé par le JSON de dump1090, on ne le renomme pas
     (données.aircraft || []).forEach(entrée => {
-      if(entrée.lat == null || entrée.lon == null) return; // pas encore de position décodée
+      // trop longtemps sans message radio → absent pour nous (même s'il
+      // traîne encore dans aircraft.json avec d'anciennes coords)
+      if(entrée.seen != null && entrée.seen > SEEN_MAX) return;
+
+      const précédent = avionsBruts[entrée.hex] || {};
+      const indicatif = (entrée.flight || entrée.hex).trim();
+      const altitude = piedsVersKm(entrée.altitude);
+      const vitesse = noeudsVersKmh(entrée.speed);
+      const route = entrée.track != null ? entrée.track : (précédent.route ?? 0);
+
+      // pas de lat/lon dans ce message : soit on continue sur la dernière
+      // position connue (extrapolation radar), soit contact tableau-seul
+      if(entrée.lat == null || entrée.lon == null){
+        if(précédent.lat != null && !précédent.sansGps){
+          // GPS momentanément absent : on garde lat/lon pour le scope
+          hexVus.add(entrée.hex);
+          avionsBruts[entrée.hex] = {
+            ...précédent,
+            indicatif, altitude, vitesse, route,
+            gpsFrais: false
+          };
+          return;
+        }
+        // jamais eu de fix : tableau seulement (pas de place sur le radar)
+        const utile = entrée.altitude != null || entrée.speed != null
+          || entrée.track != null || (entrée.flight && entrée.flight.trim());
+        if(!utile) return;
+        hexVus.add(entrée.hex);
+        const débutSuivi = précédent.sansGps && précédent.débutSuivi
+          ? précédent.débutSuivi
+          : performance.now();
+        const millisSuivi = performance.now() - débutSuivi;
+        avionsBruts[entrée.hex] = {
+          indicatif, altitude, vitesse, route,
+          lat: null, lon: null, distance: null, cap: null,
+          gpsFrais: false,
+          sansGps: true,
+          débutSuivi,
+          suivi: duréeHumaine(millisSuivi),
+          suiviMinutes: Math.round(millisSuivi / 60000)
+        };
+        tableauÀRafraîchirPoll = true;
+        return;
+      }
+
       hexVus.add(entrée.hex);
       const distance = distanceEnKm(latStation, lonStation, entrée.lat, entrée.lon);
       const cap = capDegrés(latStation, lonStation, entrée.lat, entrée.lon);
-      const précédent = avionsBruts[entrée.hex] || {};
       // une position GPS n'est "fraîche" que si lat/lon ont réellement changé —
       // le flag est sticky : il reste vrai tant que le balayage ne l'a pas
-      // consommé, même si plusieurs polls renvoient ensuite les mêmes coords
-      const coordsChangées = précédent.lat == null
+      // consommé, même si plusieurs polls renvoient ensuite les mêmes coords.
+      // Passage sansGps → avec GPS = toujours frais (premier vrai fix).
+      const coordsChangées = précédent.sansGps
+        || précédent.lat == null
         || entrée.lat !== précédent.lat
         || entrée.lon !== précédent.lon;
+      if(précédent.sansGps) tableauÀRafraîchirPoll = true;
       avionsBruts[entrée.hex] = {
-        indicatif: (entrée.flight || entrée.hex).trim(),
-        altitude: piedsVersKm(entrée.altitude),
-        vitesse: noeudsVersKmh(entrée.speed),
+        indicatif, altitude, vitesse,
         lat: entrée.lat,
         lon: entrée.lon,
         gpsFrais: coordsChangées || !!précédent.gpsFrais,
         distance, cap, // cap = relèvement DEPUIS la station (sert au positionnement + au panoramique audio)
-        // route = direction réelle de vol de l'avion (sert à orienter son icône) ;
-        // distincte du cap ci-dessus, sinon l'icône pointe vers/depuis la station
-        // au lieu de sa vraie trajectoire — garde la dernière valeur connue si absente
-        route: entrée.track != null ? entrée.track : (précédent.route ?? 0)
+        // route = direction réelle de vol de l'avion (sert à orienter son icône)
+        route
       };
     });
     // retire les avions qui ne sont plus dans le flux (hors de portée radio, etc.) —
     // mais uniquement des données brutes : l'affichage, lui, attend le balayage
-    Object.keys(avionsBruts).forEach(hex => { if(!hexVus.has(hex)) delete avionsBruts[hex]; });
+    Object.keys(avionsBruts).forEach(hex => {
+      if(!hexVus.has(hex)){
+        if(avionsBruts[hex].sansGps) tableauÀRafraîchirPoll = true;
+        delete avionsBruts[hex];
+      }
+    });
     elementStatut.textContent = 'SIGNAL OK — ' + hexVus.size + ' CONTACT(S)';
     elementStatut.className = 'ok';
   }catch(e){
@@ -193,10 +247,13 @@ const MIDI_BASE = 57; // A3 = 220Hz, note la plus grave possible
 const ÉTENDUE_OCTAVES = 2; // les altitudes s'étalent sur 2 octaves du grave à l'aigu
 const ALTITUDE_MAX_KM = 12.192; // repère : altitude de croisière max courante (40000 pieds convertis)
 const VITESSE_MAX_KMH = 1111.2; // repère : vitesse max courante en ligne droite (600 nœuds convertis)
+// repli sonore si dump1090 n'a pas (encore) la donnée — garantit un bip audible
+const ALTITUDE_SON_DÉFAUT_KM = 6; // ~FL200, milieu de gamme
+const DURÉE_NOTE_MIN = 0.08; // plancher : exponentialRamp refuse durée ≤ 0
 
 function altitudeVersFréquence(altitude){
   // altitude basse -> note grave, altitude haute -> note aiguë, quantifié sur la gamme
-  const alt = Math.min(Math.max(altitude || 0, 0), ALTITUDE_MAX_KM);
+  const alt = Math.min(Math.max(altitude, 0), ALTITUDE_MAX_KM);
   const paliers = GAMME_PENTATONIQUE.length * ÉTENDUE_OCTAVES;
   const idx = Math.round((alt / ALTITUDE_MAX_KM) * (paliers - 1));
   const octave = Math.floor(idx / GAMME_PENTATONIQUE.length);
@@ -208,35 +265,51 @@ function altitudeVersFréquence(altitude){
 function vitesseVersTimbre(vitesse){
   // vitesse basse -> timbre doux et note longue (avion lent/planeur)
   // vitesse haute -> timbre plus agressif et note courte (jet rapide)
-  const v = Math.min(Math.max(vitesse || 0, 0), VITESSE_MAX_KMH);
+  const v = Math.min(Math.max(vitesse, 0), VITESSE_MAX_KMH);
   const type = v < 370.4 ? 'sine' : v < 740.8 ? 'triangle' : 'sawtooth'; // seuils = 200/400 nœuds convertis
-  const durée = 0.45 - (v / VITESSE_MAX_KMH) * 0.3;
+  const durée = Math.max(DURÉE_NOTE_MIN, 0.45 - (v / VITESSE_MAX_KMH) * 0.3);
   return { type, durée };
 }
 
 function jouerNote(avion){
   if(!contexteAudio) return;
-  const maintenant = contexteAudio.currentTime;
-  const oscillateur = contexteAudio.createOscillator();
-  const gain = contexteAudio.createGain();
-  const panoramique = contexteAudio.createStereoPanner();
+  // valeurs manquantes → repli : un avion affiché doit toujours produire un son
+  const altitude = avion.altitude != null && Number.isFinite(avion.altitude)
+    ? avion.altitude
+    : ALTITUDE_SON_DÉFAUT_KM;
+  const vitesse = avion.vitesse != null && Number.isFinite(avion.vitesse)
+    ? avion.vitesse
+    : VITESSE_EXTRAPOLATION_DÉFAUT_KMH;
+  const cap = Number.isFinite(avion.cap) ? avion.cap : 0;
 
-  const fréquence = altitudeVersFréquence(avion.altitude);
-  const { type, durée } = vitesseVersTimbre(avion.vitesse);
-  oscillateur.type = type;
-  oscillateur.frequency.setValueAtTime(fréquence, maintenant);
+  try{
+    // certains navigateurs suspendent le contexte après inactivité
+    if(contexteAudio.state === 'suspended') contexteAudio.resume();
 
-  // cap de l'avion -> position stéréo (même logique que sin/cos utilisée pour l'affichage)
-  panoramique.pan.setValueAtTime(Math.max(-1, Math.min(1, Math.sin(versRadians(avion.cap)))), maintenant);
+    const maintenant = contexteAudio.currentTime;
+    const oscillateur = contexteAudio.createOscillator();
+    const gain = contexteAudio.createGain();
+    const panoramique = contexteAudio.createStereoPanner();
 
-  // volume toujours au maximum : le réglage se fait au niveau du système, pas dans l'appli
-  gain.gain.setValueAtTime(0, maintenant);
-  gain.gain.linearRampToValueAtTime(0.35, maintenant + 0.01);
-  gain.gain.exponentialRampToValueAtTime(0.001, maintenant + durée); // decay exponentiel = pas de clic à la fin
+    const fréquence = altitudeVersFréquence(altitude);
+    const { type, durée } = vitesseVersTimbre(vitesse);
+    oscillateur.type = type;
+    oscillateur.frequency.setValueAtTime(fréquence, maintenant);
 
-  oscillateur.connect(gain).connect(panoramique).connect(contexteAudio.destination);
-  oscillateur.start(maintenant);
-  oscillateur.stop(maintenant + durée + 0.02);
+    // cap -> position stéréo (0 = centre si inconnu)
+    panoramique.pan.setValueAtTime(Math.max(-1, Math.min(1, Math.sin(versRadians(cap)))), maintenant);
+
+    // volume toujours au maximum : le réglage se fait au niveau du système, pas dans l'appli
+    gain.gain.setValueAtTime(0, maintenant);
+    gain.gain.linearRampToValueAtTime(0.35, maintenant + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.001, maintenant + durée); // decay exponentiel = pas de clic à la fin
+
+    oscillateur.connect(gain).connect(panoramique).connect(contexteAudio.destination);
+    oscillateur.start(maintenant);
+    oscillateur.stop(maintenant + durée + 0.02);
+  }catch(e){
+    // un bip raté ne doit jamais casser la boucle de balayage
+  }
 }
 
 // ------------------------------------------------------------
@@ -467,17 +540,33 @@ function dessiner(horodatage){
   if(enMarche){
     const latStation = parseFloat(document.getElementById('lat').value);
     const lonStation = parseFloat(document.getElementById('lon').value);
+    const maintenantBalayage = performance.now();
+    const cooldownTour = SECONDES_PAR_TOUR * 1000 * 0.85;
+
+    // Son d'abord : tout avion encore sur le scope (vivant OU en fade) bippe
+    // au croisement — indépendamment de la peinture / du flux dump1090
+    Object.entries(avions).forEach(([hex, avion]) => {
+      if(avion.distance != null && avion.distance > portéeMax) return;
+      if(maintenantBalayage - (avion.dernierSon || 0) < cooldownTour) return;
+      if(!angleFranchi(balayagePrécédent, angleBalayage, avion.cap)) return;
+      jouerNote(avion);
+      avion.dernierSon = maintenantBalayage;
+      avion.dernierSignal = maintenantBalayage; // flash même en fade-out
+    });
+
     // peindre : un avion des données brutes est ajouté/rafraîchi dans l'affichage
     // au moment précis où le balayage croise SA position (dernière peinte si
     // déjà suivi — pas le GPS figé, sinon l'extrapolation décale l'icône hors
     // du trait de balayage)
     Object.entries(avionsBruts).forEach(([hex, brut]) => {
+      // sans fix GPS : visible dans le tableau seulement, pas sur le scope
+      if(brut.sansGps) return;
       const précédent = avions[hex];
       const vivant = précédent && précédent.perduDepuis == null;
       // un seul passage par tour : après peinture, l'extrapolation avance
-      // souvent le relèvement juste devant le trait, qui sinon rebipperait
-      // dans la même révolution
-      if(vivant && (performance.now() - précédent.dernierSignal) < SECONDES_PAR_TOUR * 1000 * 0.85){
+      // souvent le relèvement juste devant le trait — cooldown sur la
+      // peinture (pas sur le son : dernierSignal sert au flash)
+      if(vivant && (maintenantBalayage - (précédent.dernierPeinture || 0)) < cooldownTour){
         return;
       }
       const capCible = vivant ? précédent.cap : brut.cap;
@@ -493,16 +582,18 @@ function dessiner(horodatage){
         cap = brut.cap;
         brut.gpsFrais = false; // consommé : les prochains tours simuleront si pas de nouveau fix
       }else{
-        const vitesse = brut.vitesse != null ? brut.vitesse : précédent.vitesse;
-        if(vitesse != null && précédent.lat != null){
-          const dt = (performance.now() - précédent.dernierSignal) / 1000;
+        // GPS pas rafraîchi : extrapole depuis la dernière peinture
+        // (vitesse balise si dispo, sinon ~500 km/h = croisière moyenne)
+        const vitesse = brut.vitesse != null ? brut.vitesse
+          : (précédent.vitesse != null ? précédent.vitesse : VITESSE_EXTRAPOLATION_DÉFAUT_KMH);
+        if(précédent.lat != null){
+          const dt = (maintenantBalayage - (précédent.dernierPeinture || précédent.dernierSignal)) / 1000;
           const estimée = destination(précédent.lat, précédent.lon, brut.route, (vitesse / 3600) * dt);
           lat = estimée.lat;
           lon = estimée.lon;
           distance = distanceEnKm(latStation, lonStation, lat, lon);
           cap = capDegrés(latStation, lonStation, lat, lon);
         }else{
-          // pas de vitesse → on garde la dernière position peinte telle quelle
           lat = précédent.lat;
           lon = précédent.lon;
           distance = précédent.distance;
@@ -514,25 +605,32 @@ function dessiner(horodatage){
       // affiché en continu ; si c'était un fantôme en fade-out, c'est une
       // vraie réacquisition → on repart le suivi à zéro
       const débutSuivi = vivant ? précédent.débutSuivi : performance.now();
-      const millisSuivi = performance.now() - débutSuivi;
-      // un point par passage de balayage ; plafond pour la perf ; reset
-      // à la réacquisition (pas de mélange avec une vieille trajectoire)
+      const millisSuivi = maintenantBalayage - débutSuivi;
+      // un point par passage de balayage ; on conserve toute la traînée tant
+      // que l'avion reste vivant ; reset à la réacquisition seulement
       const ancienne = vivant && précédent.trajectoire ? précédent.trajectoire : [];
-      const trajectoire = [...ancienne, { distance, cap }]
-        .slice(-MAX_POINTS_TRAJECTOIRE);
+      const trajectoire = [...ancienne, { distance, cap }];
+      // 1er contact : pas encore dans avions au moment du bip ci-dessus → son ici
+      const premierContact = !précédent;
       avions[hex] = {
         ...brut,
         lat, lon, distance, cap, // écrase le GPS éventuellement périmé par la position peinte
-        dernierSignal: performance.now(),
+        dernierSignal: maintenantBalayage,
+        dernierPeinture: maintenantBalayage,
         débutSuivi,
         trajectoire,
+        dernierSon: précédent && précédent.dernierSon != null
+          ? précédent.dernierSon
+          : (premierContact ? maintenantBalayage : 0),
         // valeur affichée ET clé de tri figées ici : ne se rafraîchissent
         // qu'au passage du balayage, comme le reste des infos affichées
         suivi: duréeHumaine(millisSuivi),
         suiviMinutes: Math.round(millisSuivi / 60000)
         // pas de perduDepuis : réacquisition = opacité pleine à nouveau
       };
-      jouerNote(avions[hex]);
+      if(premierContact){
+        if(distance <= portéeMax) jouerNote(avions[hex]);
+      }
       tableauÀRafraîchir = true;
     });
     // perdu : un avion disparu du flux n'est marqué "en fade" que lorsque
@@ -565,8 +663,8 @@ function dessiner(horodatage){
       : 1 - (maintenant - avion.perduDepuis) / DURÉE_FADE_MS;
 
     const depuisSignal = maintenant - (avion.dernierSignal || -9999);
-    // pas de flash sur un fantôme en train de s'éteindre
-    const lumineux = avion.perduDepuis == null && depuisSignal < 700;
+    // flash bref après le bip — y compris pendant le fade-out
+    const lumineux = depuisSignal < 700;
 
     contexte.save();
     contexte.globalAlpha = opacité;
@@ -591,21 +689,34 @@ function dessiner(horodatage){
     fragmentsListe.push({hex, avion});
   });
 
+  // contacts Mode S sans GPS : tableau seulement (pas peints sur le radar)
+  Object.entries(avionsBruts).forEach(([hex, brut]) => {
+    if(!brut.sansGps) return;
+    fragmentsListe.push({hex, avion: brut});
+  });
+
   // le tableau (tri + DOM) ne se reconstruit que si un avion a été peint/effacé
-  // à cette frame — sinon son tri par SUIVI ne refléterait jamais les changements
-  if(tableauÀRafraîchir){
+  // ou si le poll a changé la liste des contacts sans GPS
+  if(tableauÀRafraîchir || tableauÀRafraîchirPoll){
+    tableauÀRafraîchirPoll = false;
     elementTableauContacts.style.display = fragmentsListe.length > 0 ? 'table' : 'none';
     elementEnTêteVol.textContent = `${fragmentsListe.length} VOL${fragmentsListe.length > 1 ? 'S' : ''}`;
-    // tri : SUIVI décroissant (arrondi à la minute, figé au balayage), puis distance croissante
+    // tri : SUIVI décroissant, puis distance croissante (sans GPS → en fin de groupe)
     fragmentsListe.sort((a,b) => {
       if(b.avion.suiviMinutes !== a.avion.suiviMinutes) return b.avion.suiviMinutes - a.avion.suiviMinutes;
-      return a.avion.distance - b.avion.distance;
+      return (a.avion.distance ?? 1e9) - (b.avion.distance ?? 1e9);
     });
     elementCorpsTableau.innerHTML = fragmentsListe.map(({avion}) => {
+      const icône = avion.sansGps
+        ? `<span class="sansGps" title="Pas de position GPS">?</span>`
+        : `<span class="icôneCap" style="transform:rotate(${avion.route}deg)"></span>`;
+      const distance = avion.distance != null
+        ? `${Math.round(avion.distance)}<span class="unité">km</span>`
+        : `--`;
       return `
     <tr>
-      <td><span class="icôneCap" style="transform:rotate(${avion.route}deg)"></span> <span class="indicatif">${avion.indicatif}</span></td>
-      <td>${Math.round(avion.distance)}<span class="unité">km</span></td>
+      <td>${icône} <span class="indicatif">${avion.indicatif}</span></td>
+      <td>${distance}</td>
       <td>${avion.vitesse != null ? Math.round(avion.vitesse) : '--'}<span class="unité">km/h</span></td>
       <td>${avion.altitude != null ? Math.round(avion.altitude) : '--'}<span class="unité">km</span></td>
       <td>${avion.suivi.valeur}<span class="unité">${avion.suivi.unité}</span></td>
