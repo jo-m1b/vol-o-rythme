@@ -29,7 +29,7 @@ let avions = {}; // hex -> {…, trajectoire:[{distance,cap},…], perduDepuis?}
 let tableauÀRafraîchirPoll = false;
 let angleBalayage = 0; // degrés, 0 = Nord, sens horaire
 let dernierTempsImage = null;
-const SECONDES_PAR_TOUR = 6; // durée d'un tour complet du balayage
+const SECONDES_PAR_TOUR = 1; // durée d'un tour complet du balayage
 // durée du fade-out une fois l'avion marqué perdu au passage du balayage
 // (la disparition radio, elle, n'efface toujours l'affichage qu'au prochain croisement)
 const DURÉE_FADE_MS = 3000;
