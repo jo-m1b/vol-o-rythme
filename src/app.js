@@ -17,16 +17,22 @@ const boutonBasculer = document.getElementById('basculer');
 let enMarche = false;
 let contexteAudio = null;
 // avionsBruts : dernières données reçues de dump1090, rafraîchies en continu par le polling
-let avionsBruts = {}; // hex -> {indicatif, altitude, vitesse, distance, cap, route}
+let avionsBruts = {}; // hex -> {indicatif, altitude, vitesse, lat, lon, gpsFrais, distance, cap, route}
 // avions : ce qui est réellement affiché à l'écran. Comme sur un vrai radar,
 // un avion n'est "peint" (ajouté, rafraîchi ou effacé) que lorsque le
 // balayage croise sa position — les valeurs restent figées entre deux
 // passages, même si l'antenne reçoit des données plus souvent que la
 // rotation du balayage (voir le début de dessiner())
-let avions = {}; // hex -> {indicatif, altitude, vitesse, distance, cap, route, dernierSignal, débutSuivi, suivi, suiviMinutes}
+let avions = {}; // hex -> {…, trajectoire:[{distance,cap},…], perduDepuis?}
 let angleBalayage = 0; // degrés, 0 = Nord, sens horaire
 let dernierTempsImage = null;
 const SECONDES_PAR_TOUR = 6; // durée d'un tour complet du balayage
+// durée du fade-out une fois l'avion marqué perdu au passage du balayage
+// (la disparition radio, elle, n'efface toujours l'affichage qu'au prochain croisement)
+const DURÉE_FADE_MS = 3000;
+// historique de positions peintes au balayage (~1 min à 6 s/tour) — plafonné
+// pour limiter le coût de dessin tout en gardant une traînée lisible
+const MAX_POINTS_TRAJECTOIRE = 10;
 
 function redimensionner(){
   // le canevas remplit tout le rectangle de la fenêtre (pas seulement un carré
@@ -104,6 +110,27 @@ function capDegrés(lat1, lon1, lat2, lon2){
   return (Math.atan2(y,x) * 180 / Math.PI + 360) % 360;
 }
 
+// point d'arrivée après avoir parcouru distanceKm au cap routeDeg depuis (lat,lon).
+// Haversine "directe" (inverse de distanceEnKm) — sert à extrapoler une position
+// entre deux vrais fixes GPS, le long de la route de l'avion
+function destination(lat, lon, routeDeg, distanceKm){
+  const R = 6371;
+  const δ = distanceKm / R;
+  const θ = versRadians(routeDeg);
+  const φ1 = versRadians(lat);
+  const λ1 = versRadians(lon);
+  const φ2 = Math.asin(Math.sin(φ1) * Math.cos(δ) + Math.cos(φ1) * Math.sin(δ) * Math.cos(θ));
+  const λ2 = λ1 + Math.atan2(
+    Math.sin(θ) * Math.sin(δ) * Math.cos(φ1),
+    Math.cos(δ) - Math.sin(φ1) * Math.sin(φ2)
+  );
+  return {
+    lat: φ2 * 180 / Math.PI,
+    // normalise la longitude dans ]-180, 180]
+    lon: ((λ2 * 180 / Math.PI + 540) % 360) - 180
+  };
+}
+
 // ------------------------------------------------------------
 // Récupération des données (interrogation périodique de aircraft.json)
 // ------------------------------------------------------------
@@ -124,10 +151,19 @@ async function récupérerDonnées(){
       const distance = distanceEnKm(latStation, lonStation, entrée.lat, entrée.lon);
       const cap = capDegrés(latStation, lonStation, entrée.lat, entrée.lon);
       const précédent = avionsBruts[entrée.hex] || {};
+      // une position GPS n'est "fraîche" que si lat/lon ont réellement changé —
+      // le flag est sticky : il reste vrai tant que le balayage ne l'a pas
+      // consommé, même si plusieurs polls renvoient ensuite les mêmes coords
+      const coordsChangées = précédent.lat == null
+        || entrée.lat !== précédent.lat
+        || entrée.lon !== précédent.lon;
       avionsBruts[entrée.hex] = {
         indicatif: (entrée.flight || entrée.hex).trim(),
         altitude: piedsVersKm(entrée.altitude),
         vitesse: noeudsVersKmh(entrée.speed),
+        lat: entrée.lat,
+        lon: entrée.lon,
+        gpsFrais: coordsChangées || !!précédent.gpsFrais,
         distance, cap, // cap = relèvement DEPUIS la station (sert au positionnement + au panoramique audio)
         // route = direction réelle de vol de l'avion (sert à orienter son icône) ;
         // distincte du cap ci-dessus, sinon l'icône pointe vers/depuis la station
@@ -318,6 +354,27 @@ function dessinerIcôneAvion(x, y, cap, taille, brillant){
   contexte.restore();
 }
 
+// traînée phosphore : positions figées aux passages du balayage (distance/cap
+// station), redessinées en XY à chaque frame pour suivre zoom/pan. Plus un
+// point est ancien, plus il est transparent — l'icône (orientée par route)
+// reste distincte en tête
+function dessinerTrajectoire(avion, centreX, centreY, rayon, portéeMax){
+  const points = avion.trajectoire;
+  if(!points || points.length < 2) return;
+  for(let i = 0; i < points.length - 1; i++){
+    const p1 = polaireVersXY(centreX, centreY, rayon, points[i].cap, points[i].distance, portéeMax);
+    const p2 = polaireVersXY(centreX, centreY, rayon, points[i + 1].cap, points[i + 1].distance, portéeMax);
+    // i=0 (plus vieux) → alpha bas ; dernier segment → plus lumineux
+    const alpha = 0.06 + 0.4 * ((i + 1) / (points.length - 1));
+    contexte.strokeStyle = `rgba(30,255,30,${alpha})`;
+    contexte.lineWidth = 1.5;
+    contexte.beginPath();
+    contexte.moveTo(p1.x, p1.y);
+    contexte.lineTo(p2.x, p2.y);
+    contexte.stroke();
+  }
+}
+
 function dessiner(horodatage){
   if(dernierTempsImage === null) dernierTempsImage = horodatage;
   const dt = (horodatage - dernierTempsImage) / 1000;
@@ -408,49 +465,115 @@ function dessiner(horodatage){
   // jamais tant qu'aucun avion n'est peint/effacé à cette frame précise
   let tableauÀRafraîchir = false;
   if(enMarche){
+    const latStation = parseFloat(document.getElementById('lat').value);
+    const lonStation = parseFloat(document.getElementById('lon').value);
     // peindre : un avion des données brutes est ajouté/rafraîchi dans l'affichage
-    // au moment précis où le balayage croise SA position actuelle
+    // au moment précis où le balayage croise SA position (dernière peinte si
+    // déjà suivi — pas le GPS figé, sinon l'extrapolation décale l'icône hors
+    // du trait de balayage)
     Object.entries(avionsBruts).forEach(([hex, brut]) => {
-      if(angleFranchi(balayagePrécédent, angleBalayage, brut.cap)){
-        const précédent = avions[hex];
-        // conserve l'horodatage du premier passage (pas celui-ci) tant que
-        // l'avion reste affiché en continu, pour calculer la durée de suivi
-        const débutSuivi = précédent ? précédent.débutSuivi : performance.now();
-        const millisSuivi = performance.now() - débutSuivi;
-        avions[hex] = {
-          ...brut,
-          dernierSignal: performance.now(),
-          débutSuivi,
-          // valeur affichée ET clé de tri figées ici : ne se rafraîchissent
-          // qu'au passage du balayage, comme le reste des infos affichées
-          suivi: duréeHumaine(millisSuivi),
-          suiviMinutes: Math.round(millisSuivi / 60000)
-        };
-        jouerNote(avions[hex]);
-        tableauÀRafraîchir = true;
+      const précédent = avions[hex];
+      const vivant = précédent && précédent.perduDepuis == null;
+      // un seul passage par tour : après peinture, l'extrapolation avance
+      // souvent le relèvement juste devant le trait, qui sinon rebipperait
+      // dans la même révolution
+      if(vivant && (performance.now() - précédent.dernierSignal) < SECONDES_PAR_TOUR * 1000 * 0.85){
+        return;
       }
+      const capCible = vivant ? précédent.cap : brut.cap;
+      if(!angleFranchi(balayagePrécédent, angleBalayage, capCible)) return;
+
+      // position peinte : GPS frais (ou 1er contact) → coords balise ;
+      // sinon extrapolation le long de la route à la dernière vitesse connue
+      let lat, lon, distance, cap;
+      if(!vivant || brut.gpsFrais){
+        lat = brut.lat;
+        lon = brut.lon;
+        distance = brut.distance;
+        cap = brut.cap;
+        brut.gpsFrais = false; // consommé : les prochains tours simuleront si pas de nouveau fix
+      }else{
+        const vitesse = brut.vitesse != null ? brut.vitesse : précédent.vitesse;
+        if(vitesse != null && précédent.lat != null){
+          const dt = (performance.now() - précédent.dernierSignal) / 1000;
+          const estimée = destination(précédent.lat, précédent.lon, brut.route, (vitesse / 3600) * dt);
+          lat = estimée.lat;
+          lon = estimée.lon;
+          distance = distanceEnKm(latStation, lonStation, lat, lon);
+          cap = capDegrés(latStation, lonStation, lat, lon);
+        }else{
+          // pas de vitesse → on garde la dernière position peinte telle quelle
+          lat = précédent.lat;
+          lon = précédent.lon;
+          distance = précédent.distance;
+          cap = précédent.cap;
+        }
+      }
+
+      // conserve l'horodatage du premier passage tant que l'avion reste
+      // affiché en continu ; si c'était un fantôme en fade-out, c'est une
+      // vraie réacquisition → on repart le suivi à zéro
+      const débutSuivi = vivant ? précédent.débutSuivi : performance.now();
+      const millisSuivi = performance.now() - débutSuivi;
+      // un point par passage de balayage ; plafond pour la perf ; reset
+      // à la réacquisition (pas de mélange avec une vieille trajectoire)
+      const ancienne = vivant && précédent.trajectoire ? précédent.trajectoire : [];
+      const trajectoire = [...ancienne, { distance, cap }]
+        .slice(-MAX_POINTS_TRAJECTOIRE);
+      avions[hex] = {
+        ...brut,
+        lat, lon, distance, cap, // écrase le GPS éventuellement périmé par la position peinte
+        dernierSignal: performance.now(),
+        débutSuivi,
+        trajectoire,
+        // valeur affichée ET clé de tri figées ici : ne se rafraîchissent
+        // qu'au passage du balayage, comme le reste des infos affichées
+        suivi: duréeHumaine(millisSuivi),
+        suiviMinutes: Math.round(millisSuivi / 60000)
+        // pas de perduDepuis : réacquisition = opacité pleine à nouveau
+      };
+      jouerNote(avions[hex]);
+      tableauÀRafraîchir = true;
     });
-    // effacer : un avion disparu du flux n'est retiré de l'affichage que
-    // lorsque le balayage repasse sur sa dernière position connue
+    // perdu : un avion disparu du flux n'est marqué "en fade" que lorsque
+    // le balayage repasse sur sa dernière position connue — pas de delete
+    // immédiat, l'opacité descend ensuite progressivement à l'affichage
     Object.keys(avions).forEach(hex => {
-      if(!(hex in avionsBruts) && angleFranchi(balayagePrécédent, angleBalayage, avions[hex].cap)){
-        delete avions[hex];
-        tableauÀRafraîchir = true;
+      if(!(hex in avionsBruts) && avions[hex].perduDepuis == null
+          && angleFranchi(balayagePrécédent, angleBalayage, avions[hex].cap)){
+        avions[hex].perduDepuis = performance.now();
       }
     });
   }
 
   // avions : position, panneau latéral (les valeurs affichées sont figées depuis leur dernière "peinture")
   const fragmentsListe = [];
+  const maintenant = performance.now();
   Object.entries(avions).forEach(([hex, avion]) => {
+    // fin du fade → retrait définitif (nettoyage d'affichage, pas une "peinture" radar)
+    if(avion.perduDepuis != null && (maintenant - avion.perduDepuis) >= DURÉE_FADE_MS){
+      delete avions[hex];
+      tableauÀRafraîchir = true;
+      return;
+    }
     if(avion.distance > portéeMax) return;
     const {x,y} = polaireVersXY(centreX, centreY, rayon, avion.cap, avion.distance, portéeMax);
 
-    const depuisSignal = performance.now() - (avion.dernierSignal || -9999);
-    const lumineux = depuisSignal < 700; // flash bref juste après la note
+    // opacité pleine tant que l'avion est vivant ; linéaire 1→0 pendant le fade
+    const opacité = avion.perduDepuis == null
+      ? 1
+      : 1 - (maintenant - avion.perduDepuis) / DURÉE_FADE_MS;
 
+    const depuisSignal = maintenant - (avion.dernierSignal || -9999);
+    // pas de flash sur un fantôme en train de s'éteindre
+    const lumineux = avion.perduDepuis == null && depuisSignal < 700;
+
+    contexte.save();
+    contexte.globalAlpha = opacité;
+    dessinerTrajectoire(avion, centreX, centreY, rayon, portéeMax);
     contexte.shadowColor = 'rgb(30,255,30)';
     contexte.shadowBlur = lumineux ? 12 : 4;
+    // orientation = route (direction de vol), pas le relèvement depuis la station
     dessinerIcôneAvion(x, y, avion.route, lumineux ? 13 : 11, lumineux);
     contexte.shadowBlur = 0;
 
@@ -463,6 +586,7 @@ function dessiner(horodatage){
     contexte.fillStyle = 'rgba(30,255,30,0.6)';
     contexte.font = '16px monospace';
     contexte.fillText(`${Math.round(avion.distance)}km`, x, y + 44);
+    contexte.restore();
 
     fragmentsListe.push({hex, avion});
   });
